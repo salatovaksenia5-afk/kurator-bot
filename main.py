@@ -185,15 +185,70 @@ def _time(e):
     return ""
 
 
+def _date(e):
+    for k in ("date", "tm_date", "date_start", "tm_date_start", "start"):
+        m = re.match(r"(\d{4}-\d{2}-\d{2})", str(e.get(k) or ""))
+        if m:
+            return m.group(1)
+    return None
+
+
+def _line(e, with_date=False):
+    done = str(e.get("status", "")) == "completed"
+    t = _time(e)
+    d = ""
+    if with_date and _date(e):
+        d = fmt_date(date.fromisoformat(_date(e))) + " "
+    return f"{'✅' if done else '▫️'} {d}{t + ' ' if t else ''}{escape(_title(e))}"
+
+
 async def brite_today_lines():
-    items = _entries(await brite("GET", "today", {"tz": BRITE_TZ}))
-    items = [e for e in items if isinstance(e, dict)]
-    items.sort(key=lambda e: _time(e) or "99:99")
-    lines = []
+    """Берёт задачи и события из Brite и сама раскладывает их по датам
+    (запрос 'today' у Brite бывает пустым, даже когда задачи есть)."""
+    today = now().date()
+    items, seen = [], set()
+    for action, params in (("today", {"tz": BRITE_TZ}), ("tasks", None), ("events", None)):
+        try:
+            for e in _entries(await brite("GET", action, params)):
+                key = e.get("id") or json.dumps(e, sort_keys=True, ensure_ascii=False)
+                if key not in seen:
+                    seen.add(key)
+                    items.append(e)
+        except Exception as ex:
+            print(f"brite {action} err:", ex)
+
+    todays, overdue, upcoming, nodate = [], [], [], 0
     for e in items:
-        done = str(e.get("status", "")) == "completed"
-        t = _time(e)
-        lines.append(f"{'✅' if done else '▫️'} {t + ' ' if t else ''}{escape(_title(e))}")
+        status = str(e.get("status", "active"))
+        if status == "removed":
+            continue
+        d = _date(e)
+        if not d:
+            if status != "completed":
+                nodate += 1
+            continue
+        dd = date.fromisoformat(d)
+        if dd == today:
+            todays.append(e)
+        elif status == "completed":
+            continue
+        elif dd < today:
+            overdue.append(e)
+        elif dd <= today + timedelta(days=7):
+            upcoming.append(e)
+
+    by_time = lambda e: (_date(e) or "", _time(e) or "99:99")
+    lines = []
+    if todays:
+        lines += [_line(e) for e in sorted(todays, key=by_time)]
+    else:
+        lines.append("На сегодня задач нет 🌿")
+    if overdue:
+        lines += ["", "⚠️ <b>Просрочено:</b>"] + [_line(e, True) for e in sorted(overdue, key=by_time)[:10]]
+    if upcoming:
+        lines += ["", "🔜 <b>Ближайшие 7 дней:</b>"] + [_line(e, True) for e in sorted(upcoming, key=by_time)[:7]]
+    if nodate:
+        lines += ["", f"📝 Задач без даты: {nodate}"]
     return lines
 
 
@@ -980,45 +1035,6 @@ if __name__ == "__main__":
         import traceback
         print("❌ Ошибка при запуске:")
         traceback.print_exc()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
