@@ -157,13 +157,17 @@ async def brite(method, action, params=None, body=None):
 
 
 def _entries(j):
-    d = j.get("data", j) if isinstance(j, dict) else j
-    if isinstance(d, dict):
-        for k in ("entries", "items", "data", "results"):
-            if isinstance(d.get(k), list):
-                return d[k]
-        return []
-    return d if isinstance(d, list) else []
+    """Ищет в ответе Brite первый список записей, где бы он ни лежал."""
+    queue = [j]
+    while queue:
+        x = queue.pop(0)
+        if isinstance(x, list):
+            if x and all(isinstance(i, dict) for i in x):
+                return x
+            queue.extend(x)
+        elif isinstance(x, dict):
+            queue.extend(x.values())
+    return []
 
 
 def _title(e):
@@ -581,6 +585,17 @@ async def cat_now(message: Message):
     await send_cute(message.chat.id)
 
 
+@dp.message(Command("brite"), F.from_user.id == ADMIN_ID)
+async def brite_debug(message: Message):
+    """Показывает, что именно присылает Brite (для настройки)."""
+    for action, params in (("today", {"tz": BRITE_TZ}), ("tasks", None)):
+        try:
+            raw = json.dumps(await brite("GET", action, params), ensure_ascii=False, indent=1)
+        except Exception as e:
+            raw = f"Ошибка: {e}"
+        await message.answer(f"<b>{action}</b>:\n<pre>{escape(raw[:3500])}</pre>")
+
+
 @dp.message(F.text == BTN_LIST, allowed)
 async def show_list(message: Message):
     AWAIT.pop(message.from_user.id, None)
@@ -965,38 +980,6 @@ if __name__ == "__main__":
         import traceback
         print("❌ Ошибка при запуске:")
         traceback.print_exc()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
