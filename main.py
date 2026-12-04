@@ -753,13 +753,21 @@ async def cat_now(message: Message):
 
 @dp.message(Command("brite"), F.from_user.id == ADMIN_ID)
 async def brite_debug(message: Message):
-    """Показывает, что именно присылает Brite (для настройки)."""
-    for action, params in (("today", {"tz": BRITE_TZ}), ("tasks", None)):
-        try:
-            raw = json.dumps(await brite("GET", action, params), ensure_ascii=False, indent=1)
-        except Exception as e:
-            raw = f"Ошибка: {e}"
-        await message.answer(f"<b>{action}</b>:\n<pre>{escape(raw[:3500])}</pre>")
+    """Показывает, что именно присылает Brite (для настройки): по одной задаче в сообщении,
+    включая выполненные."""
+    try:
+        j = await brite("GET", "entries", {"type": "task", "status": "all", "limit": 8})
+    except Exception as e:
+        await message.answer(f"Ошибка: <pre>{escape(str(e)[:3500])}</pre>")
+        return
+    items = _entries(j)
+    await message.answer(f"Brite прислал задач: {len(items)} (показываю до 8, сначала новые)")
+    for e in items[:8]:
+        raw = json.dumps(e, ensure_ascii=False, indent=1)
+        await message.answer(f"<pre>{escape(raw[:3800])}</pre>")
+    if not items:
+        raw = json.dumps(j, ensure_ascii=False, indent=1)
+        await message.answer(f"<pre>{escape(raw[:3800])}</pre>")
 
 
 @dp.message(F.text == BTN_LIST, allowed)
@@ -1342,56 +1350,6 @@ if __name__ == "__main__":
         import traceback
         print("❌ Ошибка при запуске:")
         traceback.print_exc()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
