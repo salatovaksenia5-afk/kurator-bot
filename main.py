@@ -64,7 +64,7 @@ BACKUP_CAPTION = "💾 Данные бота (список, напоминани
 
 def _empty_state():
     return {"shopping": [], "reminders": [], "deadlines": [], "dishes": [], "dates": [],
-            "sent": {}, "next_id": 1, "backup_msg_id": None}
+            "wishes": [], "names": {}, "sent": {}, "next_id": 1, "backup_msg_id": None}
 
 
 STATE = _empty_state()
@@ -418,16 +418,112 @@ BTN_DL = "📅 Дедлайны"
 BTN_TODAY = "🗓 Сегодня"
 BTN_COOK = "🍳 Что приготовить"
 BTN_DATES = "🎂 Важные даты"
+BTN_BRITE = "✍️ Задача в Brite"
+BTN_US = "💛 Для нас"
+BTN_PLANS = "🗓 Мои планы"
+
+PARTNER_NAME = os.getenv("PARTNER_NAME", "Миша")
+
+
+def name_of(uid):
+    if uid == PARTNER_ID:
+        return PARTNER_NAME
+    return STATE.get("names", {}).get(str(uid)) or "твоя девушка"
+
+
+def other_of(uid):
+    return PARTNER_ID if uid == ADMIN_ID else ADMIN_ID
 
 
 def kb_main(uid):
-    rows = [
-        [KeyboardButton(text=BTN_LIST), KeyboardButton(text=BTN_REM)],
-        [KeyboardButton(text=BTN_COOK), KeyboardButton(text=BTN_DATES)],
-    ]
+    rows = [[KeyboardButton(text=BTN_LIST), KeyboardButton(text=BTN_REM)]]
     if uid == ADMIN_ID:
-        rows.append([KeyboardButton(text=BTN_DL), KeyboardButton(text=BTN_TODAY)])
+        rows.append([KeyboardButton(text=BTN_US), KeyboardButton(text=BTN_PLANS)])
+    else:
+        rows.append([KeyboardButton(text=BTN_US)])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
+
+def _btn(text, data):
+    return InlineKeyboardButton(text=text, callback_data=data)
+
+
+def us_menu():
+    rows = [
+        [_btn("🎁 Вишлисты", "menu:wish")],
+        [_btn("🍳 Что приготовить", "menu:cook"), _btn("🎂 Важные даты", "menu:dates")],
+        [_btn("🐱 Котик", "menu:cat")],
+    ]
+    return "💛 <b>Для нас</b>", InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def plans_menu():
+    rows = [
+        [_btn("🗓 Сегодня", "menu:today")],
+        [_btn("📅 Дедлайны", "menu:dl"), _btn("✍️ Задача в Brite", "menu:brite")],
+    ]
+    return "🗓 <b>Мои планы</b>", InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+BRITE_HELP = (
+    "✍️ <b>Задача в Brite</b>\n\nНапиши задачу, я сразу добавлю её в Brite:\n"
+    "<code>купить подарок маме</code> — на сегодня\n"
+    "<code>завтра позвонить в банк</code>\n"
+    "<code>15.12 сдать отчёт</code>\n\n"
+    "Можно несколько задач, каждую с новой строки."
+)
+
+
+# ---- Вишлисты ----
+def wish_menu(uid):
+    rows = [
+        [_btn("📝 Мой вишлист", "wish:mine")],
+        [_btn(f"👀 Вишлист: {name_of(other_of(uid))}", "wish:other")],
+        [_btn("⬅️ Назад", "menu:us")],
+    ]
+    text = ("🎁 <b>Вишлисты</b>\n\nЗаписывайте, что хочется: текст, ссылку или фото. "
+            "В вишлисте друг друга можно отметить «🎁 Я подарю», и хозяин вишлиста этого не увидит 🤫")
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def wish_list_view(owner, viewer):
+    items = [w for w in STATE["wishes"] if w["owner"] == owner]
+    mine = owner == viewer
+    title = "📝 <b>Мой вишлист</b>" if mine else f"👀 <b>Вишлист: {escape(name_of(owner))}</b>"
+    if not items:
+        body = "Пока пусто — добавь, что хочется 💫" if mine else "Пока пусто 🙈"
+    else:
+        lines = []
+        for n, w in enumerate(items, 1):
+            mark = ""
+            if not mine and w.get("reserved_by") == viewer:
+                mark = " — 🎁 ты даришь"
+            lines.append(f"{n}. {'🖼 ' if w.get('photo') else ''}{escape(w['text'][:80])}{mark}")
+        body = "\n".join(lines) + "\n\nНажми на желание, чтобы открыть его 👇"
+    rows = [[_btn(f"{n}. {w['text'][:35]}", f"wish:show:{w['id']}")] for n, w in enumerate(items, 1)]
+    if mine:
+        rows.append([_btn("➕ Добавить желание", "wish:add")])
+    rows.append([_btn("⬅️ Назад", "menu:wish")])
+    return f"{title}\n\n{body}", InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def wish_detail(w, viewer):
+    mine = w["owner"] == viewer
+    text = f"🎁 {escape(w['text'])}"
+    rows = []
+    if mine:
+        rows.append([_btn("❌ Удалить из вишлиста", f"wish:del:{w['id']}")])
+        back = "wish:mine"
+    else:
+        r = w.get("reserved_by")
+        if r == viewer:
+            text += "\n\n🎁 <i>Ты отметил(а), что подаришь это</i>"
+            rows.append([_btn("↩️ Передумал(а)", f"wish:res:{w['id']}")])
+        else:
+            rows.append([_btn("🎁 Я подарю", f"wish:res:{w['id']}")])
+        back = "wish:other"
+    rows.append([_btn("⬅️ К вишлисту", back)])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def list_view():
@@ -632,7 +728,22 @@ allowed = F.from_user.id.in_(ALLOWED)
 async def start(message: Message):
     AWAIT.pop(message.from_user.id, None)
     who = "Привет! 💛" if message.from_user.id == ADMIN_ID else "Привет! Тебе тут будут приходить котики каждое утро 🐱"
-    await message.answer(f"{who}\nВыбирай кнопку внизу 👇", reply_markup=kb_main(message.from_user.id))
+    await message.answer(
+        f"{who}\n\n🛒 Список — общий список покупок\n⏰ Напоминание — напомню о чём угодно\n"
+        f"💛 Для нас — вишлисты, что приготовить, важные даты и котик"
+        + ("\n🗓 Мои планы — Brite, дедлайны и план на день" if message.from_user.id == ADMIN_ID else ""),
+        reply_markup=kb_main(message.from_user.id),
+    )
+
+
+@dp.update.outer_middleware()
+async def remember_names(handler, event, data):
+    """Запоминает имена из Telegram, чтобы писать «Вишлист: Имя»."""
+    u = data.get("event_from_user")
+    if u and u.id in ALLOWED and u.first_name and STATE["names"].get(str(u.id)) != u.first_name:
+        STATE["names"][str(u.id)] = u.first_name
+        save_state()
+    return await handler(event, data)
 
 
 @dp.message(Command("cat"), allowed)
@@ -676,6 +787,178 @@ async def show_dl(message: Message):
 async def show_today(message: Message):
     AWAIT.pop(message.from_user.id, None)
     await message.answer(await today_text("🗓 <b>Сегодня</b>"))
+
+
+@dp.message(F.text == BTN_BRITE, F.from_user.id == ADMIN_ID)
+async def show_brite_add(message: Message):
+    AWAIT[message.from_user.id] = "brite"
+    await message.answer(BRITE_HELP)
+
+
+# ============== МЕНЮ «ДЛЯ НАС» И «МОИ ПЛАНЫ» ==============
+async def _show(cb: CallbackQuery, text, kb=None):
+    """Меняет текущее сообщение; если нельзя (например, это фото) — шлёт новое."""
+    try:
+        await cb.message.edit_text(text, reply_markup=kb)
+    except Exception:
+        await cb.message.answer(text, reply_markup=kb)
+
+
+@dp.message(F.text == BTN_US, allowed)
+async def open_us(message: Message):
+    AWAIT.pop(message.from_user.id, None)
+    text, kb = us_menu()
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.message(F.text == BTN_PLANS, F.from_user.id == ADMIN_ID)
+async def open_plans(message: Message):
+    AWAIT.pop(message.from_user.id, None)
+    text, kb = plans_menu()
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.callback_query(F.data.startswith("menu:"), allowed)
+async def cb_menu(cb: CallbackQuery):
+    uid = cb.from_user.id
+    what = cb.data.split(":")[1]
+    AWAIT.pop(uid, None)
+    if what in ("today", "dl", "brite") and uid != ADMIN_ID:
+        await cb.answer()
+        return
+    if what == "cat":
+        await cb.answer("Лови 🐱")
+        await send_cute(cb.message.chat.id)
+        return
+    await cb.answer()
+    if what == "us":
+        await _show(cb, *us_menu())
+    elif what == "wish":
+        await _show(cb, *wish_menu(uid))
+    elif what == "cook":
+        await _show(cb, *cook_view())
+    elif what == "dates":
+        AWAIT[uid] = "date"
+        await _show(cb, *dates_view(uid))
+    elif what == "today":
+        await _show(cb, await today_text("🗓 <b>Сегодня</b>"))
+    elif what == "dl":
+        AWAIT[uid] = "dl"
+        await _show(cb, *deadlines_view())
+    elif what == "brite":
+        AWAIT[uid] = "brite"
+        await _show(cb, BRITE_HELP)
+
+
+# ============== ВИШЛИСТЫ ==============
+def _wish(wid):
+    return next((w for w in STATE["wishes"] if w["id"] == wid), None)
+
+
+async def send_wish(chat_id, w, viewer):
+    text, kb = wish_detail(w, viewer)
+    if w.get("photo"):
+        await bot.send_photo(chat_id, w["photo"], caption=text[:1000], reply_markup=kb)
+    else:
+        await bot.send_message(chat_id, text, reply_markup=kb)
+
+
+@dp.callback_query(F.data.in_({"wish:mine", "wish:other"}), allowed)
+async def cb_wish_list(cb: CallbackQuery):
+    uid = cb.from_user.id
+    owner = uid if cb.data == "wish:mine" else other_of(uid)
+    await cb.answer()
+    await _show(cb, *wish_list_view(owner, uid))
+
+
+@dp.callback_query(F.data == "wish:add", allowed)
+async def cb_wish_add(cb: CallbackQuery):
+    AWAIT[cb.from_user.id] = "wish"
+    await cb.answer()
+    await cb.message.answer(
+        "🎁 Пришли желание одним сообщением:\n"
+        "• просто текст: <code>Плед с рукавами</code>\n"
+        "• текст со ссылкой: <code>Кроссовки https://...</code>\n"
+        "• или фото с подписью 📸"
+    )
+
+
+@dp.callback_query(F.data.startswith("wish:show:"), allowed)
+async def cb_wish_show(cb: CallbackQuery):
+    w = _wish(int(cb.data.split(":")[2]))
+    if not w or cb.from_user.id not in (w["owner"], other_of(w["owner"])):
+        await cb.answer("Этого желания уже нет")
+        return
+    await cb.answer()
+    await send_wish(cb.message.chat.id, w, cb.from_user.id)
+
+
+@dp.callback_query(F.data.startswith("wish:del:"), allowed)
+async def cb_wish_del(cb: CallbackQuery):
+    wid = int(cb.data.split(":")[2])
+    STATE["wishes"] = [w for w in STATE["wishes"] if not (w["id"] == wid and w["owner"] == cb.from_user.id)]
+    save_state()
+    await cb.answer("Удалила из вишлиста")
+    try:
+        await cb.message.delete()
+    except Exception:
+        pass
+    text, kb = wish_list_view(cb.from_user.id, cb.from_user.id)
+    await cb.message.answer(text, reply_markup=kb)
+
+
+@dp.callback_query(F.data.startswith("wish:res:"), allowed)
+async def cb_wish_reserve(cb: CallbackQuery):
+    uid = cb.from_user.id
+    w = _wish(int(cb.data.split(":")[2]))
+    if not w or w["owner"] == uid:
+        await cb.answer()
+        return
+    if w.get("reserved_by") == uid:
+        w["reserved_by"] = None
+        await cb.answer("Бронь снята")
+    else:
+        w["reserved_by"] = uid
+        await cb.answer("Отмечено! Это секрет 🤫")
+    save_state()
+    text, kb = wish_detail(w, uid)
+    try:
+        if w.get("photo"):
+            await cb.message.edit_caption(caption=text[:1000], reply_markup=kb)
+        else:
+            await cb.message.edit_text(text, reply_markup=kb)
+    except Exception:
+        pass
+
+
+async def save_wish(message: Message, text, photo=None):
+    uid = message.from_user.id
+    AWAIT.pop(uid, None)
+    STATE["wishes"].append({"id": new_id(), "owner": uid, "text": text, "photo": photo, "reserved_by": None})
+    save_state()
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [_btn("➕ Ещё желание", "wish:add"), _btn("📝 Мой вишлист", "wish:mine")]
+    ])
+    await message.answer("Добавила в твой вишлист 🎁", reply_markup=kb)
+    other = other_of(uid)
+    if other:
+        try:
+            await bot.send_message(
+                other, f"🎁 {escape(name_of(uid))} добавил(а) новое желание в вишлист",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_btn("👀 Посмотреть", "wish:other")]]),
+                disable_notification=True,
+            )
+        except Exception:
+            pass
+
+
+@dp.message(F.photo, allowed)
+async def handle_photo(message: Message):
+    if AWAIT.get(message.from_user.id) == "wish":
+        await save_wish(message, (message.caption or "Без описания").strip(), message.photo[-1].file_id)
+    else:
+        await message.answer("Если это для вишлиста: 💛 Для нас → 🎁 Вишлисты → Мой вишлист → ➕ Добавить",
+                             reply_markup=kb_main(message.from_user.id))
 
 
 @dp.message(F.text == BTN_COOK, allowed)
@@ -827,6 +1110,30 @@ async def handle_text(message: Message):
                                        disable_notification=True)
             except Exception:
                 pass
+        return
+
+    if mode == "wish":
+        await save_wish(message, text)
+        return
+
+    if mode == "brite" and uid == ADMIN_ID:
+        AWAIT.pop(uid, None)
+        today = now().date()
+        ok, fail = [], []
+        for line in [t.strip(" -•\t") for t in text.split("\n") if t.strip(" -•\t")]:
+            parsed = parse_deadline(line, today)
+            d, title = parsed if parsed else (today, line)
+            try:
+                await brite_add_task(title, d)
+                when = "сегодня" if d == today else fmt_date(d)
+                ok.append(f"✅ {when}: {escape(title)}")
+            except Exception as e:
+                print("brite add err:", e)
+                fail.append(f"⚠️ {escape(title)}")
+        msg = "Добавила в Brite:\n" + "\n".join(ok) if ok else ""
+        if fail:
+            msg += ("\n\n" if msg else "") + "Не получилось добавить:\n" + "\n".join(fail)
+        await message.answer(msg)
         return
 
     if mode == "cook":
@@ -1035,23 +1342,6 @@ if __name__ == "__main__":
         import traceback
         print("❌ Ошибка при запуске:")
         traceback.print_exc()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
