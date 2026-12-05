@@ -64,7 +64,7 @@ BACKUP_CAPTION = "💾 Данные бота (список, напоминани
 
 def _empty_state():
     return {"shopping": [], "reminders": [], "deadlines": [], "dishes": [], "dates": [],
-            "wishes": [], "countdowns": [], "memories": [],
+            "wishes": [], "countdowns": [], "moods": {},
             "names": {}, "sent": {}, "next_id": 1, "backup_msg_id": None}
 
 
@@ -449,14 +449,106 @@ def _btn(text, data):
     return InlineKeyboardButton(text=text, callback_data=data)
 
 
-def us_menu():
+def us_menu(uid=None):
     rows = [
         [_btn("💛 Скучаю", "miss:send")],
-        [_btn("🎁 Вишлисты", "menu:wish"), _btn("📸 Воспоминания", "menu:mem")],
-        [_btn("⏳ Отсчёты", "menu:count"), _btn("🎂 Важные даты", "menu:dates")],
+        [_btn("🚗 Еду домой", "menu:eta"), _btn("💭 Настроение", "menu:mood")],
+        [_btn("🎁 Вишлисты", "menu:wish"), _btn("⏳ Отсчёты", "menu:count")],
+        [_btn("🎲 Рулетка", "menu:roul"), _btn("🎂 Важные даты", "menu:dates")],
         [_btn("🍳 Что приготовить", "menu:cook"), _btn("🐱 Котик", "menu:cat")],
     ]
-    return "💛 <b>Для нас</b>", InlineKeyboardMarkup(inline_keyboard=rows)
+    text = "💛 <b>Для нас</b>"
+    moods = [f"{escape(name_of(u))} {m}" for u in (ADMIN_ID, PARTNER_ID) if u and (m := mood_of(u))]
+    if moods:
+        text += "\n\n💭 Настроение: " + " · ".join(moods)
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ---- Настроение ----
+MOODS = {
+    "😊": "всё хорошо",
+    "🥰": "влюблённое настроение",
+    "😌": "спокойно",
+    "😴": "устал(а)",
+    "🤯": "завал, много дел",
+    "😢": "грустно, нужна поддержка",
+    "😤": "злюсь, лучше не трогать",
+    "🤒": "приболел(а)",
+}
+
+
+def mood_of(uid):
+    m = STATE.get("moods", {}).get(str(uid))
+    if m and m.get("date") == now().date().isoformat():
+        return m["emoji"]
+    return None
+
+
+def mood_view(uid):
+    cur = mood_of(uid)
+    other = other_of(uid)
+    om = mood_of(other)
+    text = "💭 <b>Настроение дня</b>\n\n"
+    text += f"У тебя: {cur + ' ' + MOODS[cur] if cur else 'не выбрано'}\n"
+    text += f"У {escape(name_of(other))}: {om + ' ' + MOODS[om] if om else 'не выбрано'}\n\n"
+    text += "Выбери, как ты сегодня. Настроение сбросится само в полночь."
+    emojis = list(MOODS)
+    rows = [[_btn(e, f"mood:set:{e}") for e in emojis[i:i + 4]] for i in range(0, len(emojis), 4)]
+    rows.append([_btn("🧹 Убрать", "mood:clear"), _btn("⬅️ Назад", "menu:us")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ---- Еду домой ----
+ETA_OPTIONS = [10, 20, 30, 45, 60]
+
+
+def eta_view():
+    rows = [[_btn(f"{m} мин" if m < 60 else "1 час", f"eta:{m}") for m in ETA_OPTIONS[:3]],
+            [_btn("45 мин", "eta:45"), _btn("1 час", "eta:60")],
+            [_btn("🏠 Я дома", "eta:home")],
+            [_btn("⬅️ Назад", "menu:us")]]
+    return "🚗 <b>Еду домой</b>\n\nЧерез сколько будешь?", InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ---- Рулетка ----
+ROULETTE = [
+    "Кто моет посуду? 🍽",
+    "Кто выбирает, что заказать? 🍕",
+    "Кто идёт в магазин? 🛒",
+    "Кто выбирает фильм? 🎬",
+    "Кто выносит мусор? 🗑",
+    "Кто готовит ужин? 👩‍🍳",
+]
+
+
+def roul_view():
+    rows = [[_btn(q, f"roul:{i}")] for i, q in enumerate(ROULETTE)]
+    rows.append([_btn("✍️ Свой вопрос", "roul:own")])
+    rows.append([_btn("⬅️ Назад", "menu:us")])
+    return "🎲 <b>Рулетка</b>\n\nСпорный вопрос? Пусть решит кубик 😄", InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def spin_roulette(chat_id, uid, question):
+    """Кидает кубик: 1–3 — один, 4–6 — другой. Результат видят оба."""
+    first, second = (ADMIN_ID, PARTNER_ID)
+    try:
+        dice = await bot.send_dice(chat_id, emoji="🎲")
+        value = dice.dice.value
+        await asyncio.sleep(3.5)  # ждём, пока докрутится анимация
+    except Exception:
+        value = random.randint(1, 6)
+    winner = first if value <= 3 else second
+    text = (f"🎲 <b>{escape(question)}</b>\n\n"
+            f"Выпало {value} → <b>{escape(name_of(winner))}</b>! 🎉\n"
+            f"<i>(1–3 — {escape(name_of(first))}, 4–6 — {escape(name_of(second))})</i>")
+    kb = InlineKeyboardMarkup(inline_keyboard=[[_btn("🎲 Ещё раз", "menu:roul")]])
+    await bot.send_message(chat_id, text, reply_markup=kb)
+    other = other_of(uid)
+    if other:
+        try:
+            await bot.send_message(other, f"{escape(name_of(uid))} крутанул(а) рулетку\n\n{text}")
+        except Exception:
+            pass
 
 
 def plans_menu():
@@ -576,54 +668,6 @@ def count_view():
         rows = [[_btn(f"❌ {c['text'][:35]}", f"count:del:{c['id']}")] for c in items]
     rows.append([_btn("⬅️ Назад", "menu:us")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-# ---- Воспоминания ----
-MEM_GROUPS = {}  # media_group_id -> подпись (у альбома подпись только у первого фото)
-
-
-def mem_menu():
-    n = len(STATE["memories"])
-    text = (f"📸 <b>Наши воспоминания</b>\n\nСохранено: {n}\n\n"
-            "Кидайте сюда фото с подписью. Я буду иногда их присылать: "
-            "в тот же день через год и как «воспоминание недели» по воскресеньям 🥹")
-    rows = []
-    if n:
-        rows.append([_btn("🎲 Случайное воспоминание", "mem:rand")])
-    rows.append([_btn("➕ Добавить фото", "mem:add")])
-    rows.append([_btn("⬅️ Назад", "menu:us")])
-    return text, InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def mem_caption(m, header=""):
-    d = date.fromisoformat(m["date"])
-    cap = header + f"📸 {d.strftime('%d.%m.%Y')}"
-    if m.get("text"):
-        cap += f"\n{escape(m['text'])}"
-    return cap[:1000]
-
-
-async def send_memory(chat_id, m, header="", buttons=True):
-    kb = None
-    if buttons:
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [_btn("🎲 Ещё", "mem:rand"), _btn("🗑 Удалить", f"mem:del:{m['id']}")]
-        ])
-    await bot.send_photo(chat_id, m["photo"], caption=mem_caption(m, header), reply_markup=kb)
-
-
-def parse_mem_caption(caption, today: date):
-    """Подпись может начинаться с даты: '14.02.2025 Каток' — тогда фото попадёт на эту дату."""
-    caption = (caption or "").strip()
-    m = re.match(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})\s*(.*)$", caption, re.S)
-    if m:
-        try:
-            d = date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
-            if d <= today:
-                return d, m.group(4).strip()
-        except ValueError:
-            pass
-    return today, caption
 
 
 def list_view():
@@ -830,7 +874,7 @@ async def start(message: Message):
     who = "Привет! 💛" if message.from_user.id == ADMIN_ID else "Привет! Тебе тут будут приходить котики каждое утро 🐱"
     await message.answer(
         f"{who}\n\n🛒 Список — общий список покупок\n⏰ Напоминание — напомню о чём угодно\n"
-        f"💛 Для нас — вишлисты, что приготовить, важные даты и котик"
+        f"💛 Для нас — «Скучаю», «Еду домой», настроение, вишлисты, рулетка и другое"
         + ("\n🗓 Мои планы — Brite, дедлайны и план на день" if message.from_user.id == ADMIN_ID else ""),
         reply_markup=kb_main(message.from_user.id),
     )
@@ -915,7 +959,7 @@ async def _show(cb: CallbackQuery, text, kb=None):
 @dp.message(F.text == BTN_US, allowed)
 async def open_us(message: Message):
     AWAIT.pop(message.from_user.id, None)
-    text, kb = us_menu()
+    text, kb = us_menu(message.from_user.id)
     await message.answer(text, reply_markup=kb)
 
 
@@ -940,16 +984,20 @@ async def cb_menu(cb: CallbackQuery):
         return
     await cb.answer()
     if what == "us":
-        await _show(cb, *us_menu())
+        await _show(cb, *us_menu(uid))
     elif what == "wish":
         await _show(cb, *wish_menu(uid))
     elif what == "cook":
         await _show(cb, *cook_view())
+    elif what == "mood":
+        await _show(cb, *mood_view(uid))
+    elif what == "eta":
+        await _show(cb, *eta_view())
+    elif what == "roul":
+        await _show(cb, *roul_view())
     elif what == "count":
         AWAIT[uid] = "count"
         await _show(cb, *count_view())
-    elif what == "mem":
-        await _show(cb, *mem_menu())
     elif what == "dates":
         AWAIT[uid] = "date"
         await _show(cb, *dates_view(uid))
@@ -1065,6 +1113,72 @@ async def save_wish(message: Message, text, photo=None):
             pass
 
 
+# ============== НАСТРОЕНИЕ ==============
+@dp.callback_query(F.data.startswith("mood:"), allowed)
+async def cb_mood(cb: CallbackQuery):
+    uid = cb.from_user.id
+    moods = STATE.setdefault("moods", {})
+    if cb.data == "mood:clear":
+        moods.pop(str(uid), None)
+        save_state()
+        await cb.answer("Убрала")
+    else:
+        emoji = cb.data.split(":", 2)[2]
+        if emoji not in MOODS:
+            await cb.answer()
+            return
+        changed = mood_of(uid) != emoji
+        moods[str(uid)] = {"emoji": emoji, "date": now().date().isoformat()}
+        save_state()
+        await cb.answer(f"{emoji} {MOODS[emoji]}")
+        other = other_of(uid)
+        if changed and other:
+            try:
+                await bot.send_message(other, f"💭 У {escape(name_of(uid))} сейчас: {emoji} {MOODS[emoji]}",
+                                       disable_notification=True)
+            except Exception:
+                pass
+    await _show(cb, *mood_view(uid))
+
+
+# ============== ЕДУ ДОМОЙ ==============
+@dp.callback_query(F.data.startswith("eta:"), allowed)
+async def cb_eta(cb: CallbackQuery):
+    uid = cb.from_user.id
+    other = other_of(uid)
+    n = escape(name_of(uid))
+    val = cb.data.split(":")[1]
+    if val == "home":
+        text = f"🏠 {n} дома!"
+    else:
+        mins = int(val)
+        arrive = (now() + timedelta(minutes=mins)).strftime("%H:%M")
+        dur = "1 час" if mins == 60 else f"{mins} минут"
+        text = f"🚗 {n} выходит и будет дома через ~{dur} (примерно в {arrive})"
+    try:
+        await bot.send_message(other, text)
+        await cb.answer("Отправила 🚗")
+        await _show(cb, f"Отправила {escape(name_of(other))}:\n{text}",
+                    InlineKeyboardMarkup(inline_keyboard=[[_btn("⬅️ Назад", "menu:us")]]))
+    except Exception as e:
+        print("eta err:", e)
+        await cb.answer(f"Не получилось: {name_of(other)} ещё не нажал(а) /start", show_alert=True)
+
+
+# ============== РУЛЕТКА ==============
+@dp.callback_query(F.data.startswith("roul:"), allowed)
+async def cb_roul(cb: CallbackQuery):
+    what = cb.data.split(":")[1]
+    if what == "own":
+        AWAIT[cb.from_user.id] = "roul"
+        await cb.answer()
+        await cb.message.answer("Напиши свой вопрос, например: <code>Кто первый идёт в душ?</code>")
+        return
+    await cb.answer("Кручу… 🎲")
+    q = ROULETTE[int(what)] if what.isdigit() and int(what) < len(ROULETTE) else "Кто?"
+    await spin_roulette(cb.message.chat.id, cb.from_user.id, q)
+
+
 # ============== СКУЧАЮ ==============
 @dp.callback_query(F.data.in_({"miss:send", "miss:back"}), allowed)
 async def cb_miss(cb: CallbackQuery):
@@ -1095,78 +1209,13 @@ async def cb_count_del(cb: CallbackQuery):
     await _show(cb, *count_view())
 
 
-# ============== ВОСПОМИНАНИЯ ==============
-@dp.callback_query(F.data == "mem:add", allowed)
-async def cb_mem_add(cb: CallbackQuery):
-    AWAIT[cb.from_user.id] = "mem"
-    await cb.answer()
-    await cb.message.answer(
-        "📸 Кидай фото, можно сразу несколько. Подпись тоже можно 💬\n"
-        "Если это старое фото, начни подпись с даты: <code>14.02.2025 Каток</code>",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_btn("✅ Готово", "mem:done")]]),
-    )
-
-
-@dp.callback_query(F.data == "mem:done", allowed)
-async def cb_mem_done(cb: CallbackQuery):
-    AWAIT.pop(cb.from_user.id, None)
-    await cb.answer()
-    await _show(cb, *mem_menu())
-
-
-@dp.callback_query(F.data == "mem:rand", allowed)
-async def cb_mem_rand(cb: CallbackQuery):
-    if not STATE["memories"]:
-        await cb.answer("Пока нет воспоминаний", show_alert=True)
-        return
-    await cb.answer()
-    await send_memory(cb.message.chat.id, random.choice(STATE["memories"]))
-
-
-@dp.callback_query(F.data.startswith("mem:del:"), allowed)
-async def cb_mem_del(cb: CallbackQuery):
-    mid = int(cb.data.split(":")[2])
-    STATE["memories"] = [m for m in STATE["memories"] if m["id"] != mid]
-    save_state()
-    await cb.answer("Воспоминание удалено")
-    try:
-        await cb.message.delete()
-    except Exception:
-        pass
-
-
-async def save_memory(message: Message):
-    uid = message.from_user.id
-    gid = message.media_group_id
-    caption = message.caption
-    if gid:
-        if caption:
-            MEM_GROUPS[gid] = caption
-        caption = MEM_GROUPS.get(gid, caption)
-    d, text = parse_mem_caption(caption, now().date())
-    STATE["memories"].append({"id": new_id(), "photo": message.photo[-1].file_id,
-                              "text": text, "date": d.isoformat(), "by": uid})
-    save_state()
-    # на альбом отвечаем один раз
-    if gid and MEM_GROUPS.get(f"answered:{gid}"):
-        return
-    if gid:
-        MEM_GROUPS[f"answered:{gid}"] = True
-    await message.answer("Сохранила в воспоминания 📸💛 Можно кидать ещё или нажать «Готово».",
-                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_btn("✅ Готово", "mem:done")]]))
-
-
 @dp.message(F.photo, allowed)
 async def handle_photo(message: Message):
     mode = AWAIT.get(message.from_user.id)
     if mode == "wish":
         await save_wish(message, (message.caption or "Без описания").strip(), message.photo[-1].file_id)
-    elif mode == "mem":
-        await save_memory(message)
     else:
-        await message.answer("Куда сохранить фото?\n"
-                             "• в воспоминания: 💛 Для нас → 📸 Воспоминания → ➕ Добавить\n"
-                             "• в вишлист: 💛 Для нас → 🎁 Вишлисты → Мой вишлист → ➕ Добавить",
+        await message.answer("Если это для вишлиста: 💛 Для нас → 🎁 Вишлисты → Мой вишлист → ➕ Добавить",
                              reply_markup=kb_main(message.from_user.id))
 
 
@@ -1325,8 +1374,9 @@ async def handle_text(message: Message):
         await save_wish(message, text)
         return
 
-    if mode == "mem":
-        await message.answer("Сюда нужно фото 📸 Или нажми «✅ Готово», если всё.")
+    if mode == "roul":
+        AWAIT.pop(uid, None)
+        await spin_roulette(message.chat.id, uid, text)
         return
 
     if mode == "count":
@@ -1511,34 +1561,18 @@ async def scheduler():
             if len(STATE["deadlines"]) != before:
                 save_state()
 
-            # Для двоих: отсчёты и воспоминания (утром, раз в день)
+            # Отсчёты для двоих (утром, раз в день)
             if _due_daily("together", MORNING_TIME, cur):
                 STATE["sent"]["together"] = today.isoformat()
                 STATE["countdowns"] = [c for c in STATE["countdowns"]
                                        if date.fromisoformat(c["date"]) >= today]
                 save_state()
-                msgs = []
                 lines = [countdown_line(c, today) for c in sorted(STATE["countdowns"], key=lambda c: c["date"])
                          if (date.fromisoformat(c["date"]) - today).days in COUNT_MILESTONES]
                 if lines:
-                    msgs.append(("text", "\n".join(lines)))
-                # «В этот день»: фото с той же датой в прошлые годы
-                same_day = [m for m in STATE["memories"]
-                            if m["date"][5:] == today.isoformat()[5:] and m["date"][:4] < today.isoformat()[:4]]
-                if same_day:
-                    m = random.choice(same_day)
-                    years = today.year - int(m["date"][:4])
-                    msgs.append(("mem", m, f"🥹 <b>В этот день {years} {'год' if years == 1 else 'года' if years < 5 else 'лет'} назад</b>\n"))
-                # По воскресеньям: воспоминание недели
-                elif today.weekday() == 6 and len(STATE["memories"]) >= 3:
-                    msgs.append(("mem", random.choice(STATE["memories"]), "💛 <b>Воспоминание недели</b>\n"))
-                for uid in ALLOWED:
-                    for item in msgs:
+                    for uid in ALLOWED:
                         try:
-                            if item[0] == "text":
-                                await bot.send_message(uid, item[1])
-                            else:
-                                await send_memory(uid, item[1], header=item[2], buttons=False)
+                            await bot.send_message(uid, "\n".join(lines))
                         except Exception as e:
                             print("together err:", e)
 
@@ -1607,11 +1641,6 @@ if __name__ == "__main__":
         import traceback
         print("❌ Ошибка при запуске:")
         traceback.print_exc()
-
-
-
-
-
 
 
 
