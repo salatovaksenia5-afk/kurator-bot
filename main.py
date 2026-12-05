@@ -64,7 +64,8 @@ BACKUP_CAPTION = "💾 Данные бота (список, напоминани
 
 def _empty_state():
     return {"shopping": [], "reminders": [], "deadlines": [], "dishes": [], "dates": [],
-            "wishes": [], "names": {}, "sent": {}, "next_id": 1, "backup_msg_id": None}
+            "wishes": [], "countdowns": [], "memories": [],
+            "names": {}, "sent": {}, "next_id": 1, "backup_msg_id": None}
 
 
 STATE = _empty_state()
@@ -450,9 +451,10 @@ def _btn(text, data):
 
 def us_menu():
     rows = [
-        [_btn("🎁 Вишлисты", "menu:wish")],
-        [_btn("🍳 Что приготовить", "menu:cook"), _btn("🎂 Важные даты", "menu:dates")],
-        [_btn("🐱 Котик", "menu:cat")],
+        [_btn("💛 Скучаю", "miss:send")],
+        [_btn("🎁 Вишлисты", "menu:wish"), _btn("📸 Воспоминания", "menu:mem")],
+        [_btn("⏳ Отсчёты", "menu:count"), _btn("🎂 Важные даты", "menu:dates")],
+        [_btn("🍳 Что приготовить", "menu:cook"), _btn("🐱 Котик", "menu:cat")],
     ]
     return "💛 <b>Для нас</b>", InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -524,6 +526,104 @@ def wish_detail(w, viewer):
         back = "wish:other"
     rows.append([_btn("⬅️ К вишлисту", back)])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ---- Скучаю ----
+MISS_PHRASES = [
+    "{n} скучает по тебе 💛",
+    "{n} думает о тебе прямо сейчас 💭💛",
+    "Тебе прилетело обнимашко от {n} 🤗",
+    "{n} передаёт: скучаю 🥺💛",
+    "{n} нажал(а) кнопку «Скучаю». Ну всё, это серьёзно 💘",
+    "Срочная доставка любви от {n} 📦💛",
+]
+MISS_BACK = "{n} тоже скучает 💛"
+
+
+# ---- Отсчёты ----
+COUNT_MILESTONES = {30, 14, 7, 3, 1, 0}
+
+
+def _days_word(n):
+    n = abs(n)
+    if n % 10 == 1 and n % 100 != 11:
+        return "день"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "дня"
+    return "дней"
+
+
+def countdown_line(c, today):
+    d = date.fromisoformat(c["date"])
+    left = (d - today).days
+    if left == 0:
+        return f"🎉 <b>{escape(c['text'])}</b> — сегодня!"
+    return f"⏳ До «{escape(c['text'])}» — <b>{left} {_days_word(left)}</b> ({fmt_date(d)})"
+
+
+def count_view():
+    today = now().date()
+    items = sorted(STATE["countdowns"], key=lambda c: c["date"])
+    text = (
+        "⏳ <b>Отсчёты</b>\n\nНапиши дату и событие, и я буду считать дни:\n"
+        "<code>31.12 Новый год</code>\n"
+        "<code>15.01.2027 Отпуск</code>\n\n"
+        "Отсчёты общие, напомню вам обоим за месяц, 2 недели, неделю, 3 дня, день и в сам день."
+    )
+    rows = []
+    if items:
+        text += "\n\n" + "\n".join(countdown_line(c, today) for c in items)
+        rows = [[_btn(f"❌ {c['text'][:35]}", f"count:del:{c['id']}")] for c in items]
+    rows.append([_btn("⬅️ Назад", "menu:us")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ---- Воспоминания ----
+MEM_GROUPS = {}  # media_group_id -> подпись (у альбома подпись только у первого фото)
+
+
+def mem_menu():
+    n = len(STATE["memories"])
+    text = (f"📸 <b>Наши воспоминания</b>\n\nСохранено: {n}\n\n"
+            "Кидайте сюда фото с подписью. Я буду иногда их присылать: "
+            "в тот же день через год и как «воспоминание недели» по воскресеньям 🥹")
+    rows = []
+    if n:
+        rows.append([_btn("🎲 Случайное воспоминание", "mem:rand")])
+    rows.append([_btn("➕ Добавить фото", "mem:add")])
+    rows.append([_btn("⬅️ Назад", "menu:us")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def mem_caption(m, header=""):
+    d = date.fromisoformat(m["date"])
+    cap = header + f"📸 {d.strftime('%d.%m.%Y')}"
+    if m.get("text"):
+        cap += f"\n{escape(m['text'])}"
+    return cap[:1000]
+
+
+async def send_memory(chat_id, m, header="", buttons=True):
+    kb = None
+    if buttons:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [_btn("🎲 Ещё", "mem:rand"), _btn("🗑 Удалить", f"mem:del:{m['id']}")]
+        ])
+    await bot.send_photo(chat_id, m["photo"], caption=mem_caption(m, header), reply_markup=kb)
+
+
+def parse_mem_caption(caption, today: date):
+    """Подпись может начинаться с даты: '14.02.2025 Каток' — тогда фото попадёт на эту дату."""
+    caption = (caption or "").strip()
+    m = re.match(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})\s*(.*)$", caption, re.S)
+    if m:
+        try:
+            d = date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            if d <= today:
+                return d, m.group(4).strip()
+        except ValueError:
+            pass
+    return today, caption
 
 
 def list_view():
@@ -845,6 +945,11 @@ async def cb_menu(cb: CallbackQuery):
         await _show(cb, *wish_menu(uid))
     elif what == "cook":
         await _show(cb, *cook_view())
+    elif what == "count":
+        AWAIT[uid] = "count"
+        await _show(cb, *count_view())
+    elif what == "mem":
+        await _show(cb, *mem_menu())
     elif what == "dates":
         AWAIT[uid] = "date"
         await _show(cb, *dates_view(uid))
@@ -960,12 +1065,108 @@ async def save_wish(message: Message, text, photo=None):
             pass
 
 
+# ============== СКУЧАЮ ==============
+@dp.callback_query(F.data.in_({"miss:send", "miss:back"}), allowed)
+async def cb_miss(cb: CallbackQuery):
+    uid = cb.from_user.id
+    other = other_of(uid)
+    n = escape(name_of(uid))
+    if cb.data == "miss:send":
+        text = random.choice(MISS_PHRASES).format(n=n)
+        kb = InlineKeyboardMarkup(inline_keyboard=[[_btn("💛 Я тоже", "miss:back")]])
+    else:
+        text = MISS_BACK.format(n=n)
+        kb = InlineKeyboardMarkup(inline_keyboard=[[_btn("💛 Скучаю", "miss:send")]])
+    try:
+        await bot.send_message(other, text, reply_markup=kb)
+        await cb.answer("Отправила 💛")
+    except Exception as e:
+        print("miss err:", e)
+        await cb.answer(f"Не получилось: {name_of(other)} ещё не нажал(а) /start в боте", show_alert=True)
+
+
+# ============== ОТСЧЁТЫ ==============
+@dp.callback_query(F.data.startswith("count:del:"), allowed)
+async def cb_count_del(cb: CallbackQuery):
+    cid = int(cb.data.split(":")[2])
+    STATE["countdowns"] = [c for c in STATE["countdowns"] if c["id"] != cid]
+    save_state()
+    await cb.answer("Отсчёт удалён")
+    await _show(cb, *count_view())
+
+
+# ============== ВОСПОМИНАНИЯ ==============
+@dp.callback_query(F.data == "mem:add", allowed)
+async def cb_mem_add(cb: CallbackQuery):
+    AWAIT[cb.from_user.id] = "mem"
+    await cb.answer()
+    await cb.message.answer(
+        "📸 Кидай фото, можно сразу несколько. Подпись тоже можно 💬\n"
+        "Если это старое фото, начни подпись с даты: <code>14.02.2025 Каток</code>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_btn("✅ Готово", "mem:done")]]),
+    )
+
+
+@dp.callback_query(F.data == "mem:done", allowed)
+async def cb_mem_done(cb: CallbackQuery):
+    AWAIT.pop(cb.from_user.id, None)
+    await cb.answer()
+    await _show(cb, *mem_menu())
+
+
+@dp.callback_query(F.data == "mem:rand", allowed)
+async def cb_mem_rand(cb: CallbackQuery):
+    if not STATE["memories"]:
+        await cb.answer("Пока нет воспоминаний", show_alert=True)
+        return
+    await cb.answer()
+    await send_memory(cb.message.chat.id, random.choice(STATE["memories"]))
+
+
+@dp.callback_query(F.data.startswith("mem:del:"), allowed)
+async def cb_mem_del(cb: CallbackQuery):
+    mid = int(cb.data.split(":")[2])
+    STATE["memories"] = [m for m in STATE["memories"] if m["id"] != mid]
+    save_state()
+    await cb.answer("Воспоминание удалено")
+    try:
+        await cb.message.delete()
+    except Exception:
+        pass
+
+
+async def save_memory(message: Message):
+    uid = message.from_user.id
+    gid = message.media_group_id
+    caption = message.caption
+    if gid:
+        if caption:
+            MEM_GROUPS[gid] = caption
+        caption = MEM_GROUPS.get(gid, caption)
+    d, text = parse_mem_caption(caption, now().date())
+    STATE["memories"].append({"id": new_id(), "photo": message.photo[-1].file_id,
+                              "text": text, "date": d.isoformat(), "by": uid})
+    save_state()
+    # на альбом отвечаем один раз
+    if gid and MEM_GROUPS.get(f"answered:{gid}"):
+        return
+    if gid:
+        MEM_GROUPS[f"answered:{gid}"] = True
+    await message.answer("Сохранила в воспоминания 📸💛 Можно кидать ещё или нажать «Готово».",
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_btn("✅ Готово", "mem:done")]]))
+
+
 @dp.message(F.photo, allowed)
 async def handle_photo(message: Message):
-    if AWAIT.get(message.from_user.id) == "wish":
+    mode = AWAIT.get(message.from_user.id)
+    if mode == "wish":
         await save_wish(message, (message.caption or "Без описания").strip(), message.photo[-1].file_id)
+    elif mode == "mem":
+        await save_memory(message)
     else:
-        await message.answer("Если это для вишлиста: 💛 Для нас → 🎁 Вишлисты → Мой вишлист → ➕ Добавить",
+        await message.answer("Куда сохранить фото?\n"
+                             "• в воспоминания: 💛 Для нас → 📸 Воспоминания → ➕ Добавить\n"
+                             "• в вишлист: 💛 Для нас → 🎁 Вишлисты → Мой вишлист → ➕ Добавить",
                              reply_markup=kb_main(message.from_user.id))
 
 
@@ -1122,6 +1323,31 @@ async def handle_text(message: Message):
 
     if mode == "wish":
         await save_wish(message, text)
+        return
+
+    if mode == "mem":
+        await message.answer("Сюда нужно фото 📸 Или нажми «✅ Готово», если всё.")
+        return
+
+    if mode == "count":
+        res = parse_deadline(text, now().date())
+        if res is None:
+            await message.answer("Не поняла 🙈 Пример: <code>31.12 Новый год</code>")
+            return
+        AWAIT.pop(uid, None)
+        d, body = res
+        c = {"id": new_id(), "date": d.isoformat(), "text": body}
+        STATE["countdowns"].append(c)
+        save_state()
+        line = countdown_line(c, now().date())
+        await message.answer(f"Добавила отсчёт!\n{line}")
+        other = other_of(uid)
+        if other:
+            try:
+                await bot.send_message(other, f"⏳ {escape(name_of(uid))} добавил(а) отсчёт:\n{line}",
+                                       disable_notification=True)
+            except Exception:
+                pass
         return
 
     if mode == "brite" and uid == ADMIN_ID:
@@ -1285,6 +1511,37 @@ async def scheduler():
             if len(STATE["deadlines"]) != before:
                 save_state()
 
+            # Для двоих: отсчёты и воспоминания (утром, раз в день)
+            if _due_daily("together", MORNING_TIME, cur):
+                STATE["sent"]["together"] = today.isoformat()
+                STATE["countdowns"] = [c for c in STATE["countdowns"]
+                                       if date.fromisoformat(c["date"]) >= today]
+                save_state()
+                msgs = []
+                lines = [countdown_line(c, today) for c in sorted(STATE["countdowns"], key=lambda c: c["date"])
+                         if (date.fromisoformat(c["date"]) - today).days in COUNT_MILESTONES]
+                if lines:
+                    msgs.append(("text", "\n".join(lines)))
+                # «В этот день»: фото с той же датой в прошлые годы
+                same_day = [m for m in STATE["memories"]
+                            if m["date"][5:] == today.isoformat()[5:] and m["date"][:4] < today.isoformat()[:4]]
+                if same_day:
+                    m = random.choice(same_day)
+                    years = today.year - int(m["date"][:4])
+                    msgs.append(("mem", m, f"🥹 <b>В этот день {years} {'год' if years == 1 else 'года' if years < 5 else 'лет'} назад</b>\n"))
+                # По воскресеньям: воспоминание недели
+                elif today.weekday() == 6 and len(STATE["memories"]) >= 3:
+                    msgs.append(("mem", random.choice(STATE["memories"]), "💛 <b>Воспоминание недели</b>\n"))
+                for uid in ALLOWED:
+                    for item in msgs:
+                        try:
+                            if item[0] == "text":
+                                await bot.send_message(uid, item[1])
+                            else:
+                                await send_memory(uid, item[1], header=item[2], buttons=False)
+                        except Exception as e:
+                            print("together err:", e)
+
             # Утренний план тебе
             if ADMIN_ID and _due_daily("morning", MORNING_TIME, cur):
                 STATE["sent"]["morning"] = today.isoformat()
@@ -1350,45 +1607,6 @@ if __name__ == "__main__":
         import traceback
         print("❌ Ошибка при запуске:")
         traceback.print_exc()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
