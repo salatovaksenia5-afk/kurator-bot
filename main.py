@@ -451,7 +451,7 @@ def _btn(text, data):
 
 def us_menu(uid=None):
     rows = [
-        [_btn("💛 Скучаю", "miss:send")],
+        [_btn("💛 Скучаю", "miss:send"), _btn("😏 Го sex", "sex:ask")],
         [_btn("🚗 Еду домой", "menu:eta"), _btn("💭 Настроение", "menu:mood")],
         [_btn("🎁 Вишлисты", "menu:wish"), _btn("⏳ Отсчёты", "menu:count")],
         [_btn("🎲 Рулетка", "menu:roul"), _btn("🎂 Важные даты", "menu:dates")],
@@ -1179,6 +1179,64 @@ async def cb_roul(cb: CallbackQuery):
     await spin_roulette(cb.message.chat.id, cb.from_user.id, q)
 
 
+# ============== ГО SEX ==============
+SEX_ASKS = [
+    "😏 {n}: го sex?",
+    "😏 {n}: го sex",
+    "🔥 {n} предлагает: го sex?",
+    "😈 {n}: го sex, а?",
+    "💋 {n}: есть предложение… го sex?",
+    "🛏 {n}: го sex? Кровать уже ждёт",
+]
+
+# кнопка ответа -> (текст на кнопке, варианты ответа)
+SEX_ANSWERS = {
+    "yes": ("🔥 Го", ["🔥 {n}: ГО!", "🔥 {n}: го го го", "🔥 {n}: уже бегу", "😈 {n}: ещё спрашиваешь"]),
+    "hour": ("⏰ Через часик", ["⏰ {n}: го, но через часик 😏", "⏰ {n}: держи мысль, через час"]),
+    "shower": ("🚿 После душа", ["🚿 {n}: го, только сначала в душ 😏", "🚿 {n}: дай пять минут на душ"]),
+    "tease": ("😏 Уговори", ["😏 {n}: уговори меня", "😏 {n}: а что мне за это будет?"]),
+    "no": ("😴 Не сегодня", ["😴 {n}: не сегодня, но я тебя люблю 💛",
+                             "😴 {n}: сил ноль, давай завтра? 💛",
+                             "😴 {n}: сегодня только обнимашки 🤗"]),
+}
+
+
+def sex_kb():
+    keys = list(SEX_ANSWERS)
+    rows = [[_btn(SEX_ANSWERS[k][0], f"sex:{k}") for k in keys[i:i + 2]] for i in range(0, len(keys), 2)]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@dp.callback_query(F.data.startswith("sex:"), allowed)
+async def cb_sex(cb: CallbackQuery):
+    uid = cb.from_user.id
+    other = other_of(uid)
+    n = escape(name_of(uid))
+    what = cb.data.split(":")[1]
+    if what == "ask":
+        text = random.choice(SEX_ASKS).format(n=n)
+        kb = sex_kb()
+        done = "Отправила 😏"
+    elif what in SEX_ANSWERS:
+        text = random.choice(SEX_ANSWERS[what][1]).format(n=n)
+        # на «уговори» можно снова позвать
+        kb = InlineKeyboardMarkup(inline_keyboard=[[_btn("😏 Го sex", "sex:ask")]]) if what == "tease" else None
+        done = "Ответ отправлен"
+        try:
+            await cb.message.edit_reply_markup(reply_markup=None)  # убираем кнопки, чтобы не жать дважды
+        except Exception:
+            pass
+    else:
+        await cb.answer()
+        return
+    try:
+        await bot.send_message(other, text, reply_markup=kb)
+        await cb.answer(done)
+    except Exception as e:
+        print("sex err:", e)
+        await cb.answer(f"Не получилось: {name_of(other)} ещё не нажал(а) /start", show_alert=True)
+
+
 # ============== СКУЧАЮ ==============
 @dp.callback_query(F.data.in_({"miss:send", "miss:back"}), allowed)
 async def cb_miss(cb: CallbackQuery):
@@ -1641,7 +1699,6 @@ if __name__ == "__main__":
         import traceback
         print("❌ Ошибка при запуске:")
         traceback.print_exc()
-
 
 
 
